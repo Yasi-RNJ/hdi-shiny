@@ -51,6 +51,20 @@ make_crs <- function(choice, custom = NULL, lat = NULL, lon = NULL) {
   if (is.character(p)) p else laea(p[["lat"]], p[["lon"]])
 }
 
+## a short, readable name for the projection, to show above the results
+describe_crs <- function(choice, crs) {
+  if (choice == "auto") {
+    lat <- as.numeric(sub(".*\\+lat_0=([-0-9.]+).*", "\\1", crs))
+    lon <- as.numeric(sub(".*\\+lon_0=([-0-9.]+).*", "\\1", crs))
+    return(sprintf("equal-area, centred on your data (%.1f°%s, %.1f°%s)",
+                   abs(lat), ifelse(lat >= 0, "N", "S"),
+                   abs(lon), ifelse(lon >= 0, "E", "W")))
+  }
+  if (choice == "custom") return(crs)
+  if (startsWith(choice, "Europe")) return(choice)
+  paste0("equal-area, centred on ", choice)
+}
+
 ## ---- settings check -----------------------------------------------------------
 ## Returns a list of friendly messages; an empty list means all settings are fine.
 check_settings <- function(grid_km, bin_yr, herb_window, mod_window) {

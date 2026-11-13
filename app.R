@@ -12,6 +12,7 @@ library(DT)
 source("R/hdi_functions.R")
 source("R/settings_helpers.R")
 source("R/guide_ui.R")
+source("R/polygon_helpers.R")
 
 ## allow uploads up to 500 MB (Shiny's default is 5 MB)
 options(shiny.maxRequestSize = 500 * 1024^2)
@@ -35,8 +36,16 @@ ui <- fluidPage(
                  "'How to prepare your data'.")
       ),
 
-      ## -- 2. settings
-      h4("2. Settings"),
+      ## -- 2. study area
+      h4("2. Study area (optional)"),
+      fileInput("poly_file", "Polygon of the study area", accept = POLY_FORMATS),
+      helpText("Zipped shapefile (.zip with .shp, .shx, .dbf and .prj),",
+               "GeoPackage, GeoJSON or KML. Records outside the polygon are",
+               "removed from both datasets before the HDI is calculated."),
+      uiOutput("poly_info"),
+
+      ## -- 3. settings
+      h4("3. Settings"),
       selectInput("proj", "Projection", choices = PROJ_CHOICES, selected = "auto"),
       conditionalPanel(
         condition = "input.proj == 'custom'",
@@ -65,8 +74,8 @@ ui <- fluidPage(
       ## friendly messages about the settings appear here
       uiOutput("settings_msg"),
 
-      ## -- 3. calculate
-      h4("3. Calculate"),
+      ## -- 4. calculate
+      h4("4. Calculate"),
       actionButton("run", "Calculate HDI", class = "btn-primary")
     ),
 
@@ -74,7 +83,7 @@ ui <- fluidPage(
       tabsetPanel(
         tabPanel("Results",
                  br(),
-                 textOutput("status"),
+                 uiOutput("status"),
                  br(),
                  DTOutput("results")),
         tabPanel("How to prepare your data",
@@ -140,6 +149,30 @@ server <- function(input, output, session) {
     ))
   })
 
+  ## -- study-area polygon: read it as soon as it is uploaded
+  poly <- reactiveVal(NULL)
+
+  observeEvent(input$poly_file, {
+    p <- tryCatch(read_polygon(input$poly_file$datapath, input$poly_file$name),
+                  error = function(e) {
+                    showNotification(conditionMessage(e), type = "error",
+                                     duration = NULL)
+                    NULL
+                  })
+    poly(p)
+    if (!is.null(p)) updateCheckboxInput(session, "use_poly", value = TRUE)
+  })
+
+  output$poly_info <- renderUI({
+    req(poly())
+    bb <- round(sf::st_bbox(poly()), 2)
+    tagList(
+      checkboxInput("use_poly", "Clip the records to this polygon", value = TRUE),
+      helpText(sprintf("Polygon loaded: longitude %s to %s, latitude %s to %s.",
+                       bb["xmin"], bb["xmax"], bb["ymin"], bb["ymax"]))
+    )
+  })
+
   ## -- example files on the guide page
   output$dl_example_herb <- downloadHandler(
     filename = "example_herbarium.csv",
@@ -173,6 +206,23 @@ server <- function(input, output, session) {
 
     withProgress(message = "Calculating HDI...", {
       tryCatch({
+        ## clip both datasets to the study area, if a polygon is in use
+        clip_msg <- NULL
+        if (!is.null(poly()) && isTRUE(input$use_poly)) {
+          incProgress(0.1, detail = "clipping to the study area")
+          ch <- clip_records(d$herb, poly())
+          cm <- clip_records(d$mod,  poly())
+          d  <- list(herb = ch$data, mod = cm$data)
+          clip_msg <- sprintf(
+            "Study area: %s of %s herbarium records and %s of %s modern records are inside the polygon.",
+            format(ch$n_after, big.mark = ","), format(ch$n_before, big.mark = ","),
+            format(cm$n_after, big.mark = ","), format(cm$n_before, big.mark = ","))
+          if (ch$n_after == 0 || cm$n_after == 0)
+            stop("No records are left inside the polygon. ",
+                 "Check that the polygon covers the same area as your data.")
+        }
+        incProgress(0.3, detail = "calculating")
+
         crs <- make_crs(input$proj, input$proj_custom,
                         lat = c(d$herb$decimalLatitude,  d$mod$decimalLatitude),
                         lon = c(d$herb$decimalLongitude, d$mod$decimalLongitude))
@@ -180,7 +230,7 @@ server <- function(input, output, session) {
                              grid_km = s$grid_km, bin_yr = s$bin_yr,
                              herb_window = s$herb_window, mod_window = s$mod_window,
                              crs = crs)
-        list(table = res, crs = crs)
+        list(table = res, crs = crs, clip_msg = clip_msg)
       },
       error = function(e) {
         showNotification(conditionMessage(e), type = "error", duration = NULL)
@@ -189,10 +239,13 @@ server <- function(input, output, session) {
     })
   })
 
-  output$status <- renderText({
+  output$status <- renderUI({
     req(results())
-    sprintf("%d species scored. Projection: %s",
-            sum(!is.na(results()$table$HDI)), results()$crs)
+    tagList(
+      p(sprintf("%d species scored. Projection: %s",
+                sum(!is.na(results()$table$HDI)), results()$crs)),
+      if (!is.null(results()$clip_msg)) p(results()$clip_msg)
+    )
   })
 
   output$results <- renderDT({
