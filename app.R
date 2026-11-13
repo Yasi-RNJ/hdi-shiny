@@ -11,6 +11,7 @@ library(DT)
 
 source("R/hdi_functions.R")
 source("R/settings_helpers.R")
+source("R/guide_ui.R")
 
 ## allow uploads up to 500 MB (Shiny's default is 5 MB)
 options(shiny.maxRequestSize = 500 * 1024^2)
@@ -30,7 +31,8 @@ ui <- fluidPage(
         fileInput("herb_file", "Herbarium records (CSV)", accept = ".csv"),
         fileInput("mod_file",  "Modern records (CSV)",    accept = ".csv"),
         helpText("Required columns: species, decimalLatitude,",
-                 "decimalLongitude, year.")
+                 "decimalLongitude, year. See the tab",
+                 "'How to prepare your data'.")
       ),
 
       ## -- 2. settings
@@ -69,9 +71,15 @@ ui <- fluidPage(
     ),
 
     mainPanel(
-      textOutput("status"),
-      br(),
-      DTOutput("results")
+      tabsetPanel(
+        tabPanel("Results",
+                 br(),
+                 textOutput("status"),
+                 br(),
+                 DTOutput("results")),
+        tabPanel("How to prepare your data",
+                 guide_ui())
+      )
     )
   )
 )
@@ -131,6 +139,16 @@ server <- function(input, output, session) {
       easyClose = TRUE, footer = modalButton("Close")
     ))
   })
+
+  ## -- example files on the guide page
+  output$dl_example_herb <- downloadHandler(
+    filename = "example_herbarium.csv",
+    content  = function(file) file.copy("data/sample/sample_herbarium.csv", file)
+  )
+  output$dl_example_mod <- downloadHandler(
+    filename = "example_modern.csv",
+    content  = function(file) file.copy("data/sample/sample_modern.csv", file)
+  )
 
   ## -- read the two datasets: sample files or the user's uploads
   read_data <- function() {
