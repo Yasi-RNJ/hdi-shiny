@@ -16,6 +16,7 @@ source("R/polygon_helpers.R")
 source("R/area_check.R")
 source("R/gbif_helpers.R")
 source("R/names_helpers.R")
+source("R/plot_helpers.R")
 
 ## allow uploads up to 500 MB (Shiny's default is 5 MB)
 options(shiny.maxRequestSize = 500 * 1024^2)
@@ -146,6 +147,18 @@ ui <- fluidPage(
                  uiOutput("status"),
                  br(),
                  DTOutput("results")),
+        tabPanel("Plots",
+                 br(),
+                 uiOutput("plots_hint"),
+                 h4("Herbarium specimens through time"),
+                 selectizeInput("ridge_species", "Species (in the order shown)",
+                                choices = NULL, multiple = TRUE, width = "100%",
+                                options = list(plugins = list("remove_button"))),
+                 uiOutput("ridge_ui"),
+                 hr(),
+                 h4("Where are the herbarium and modern records?"),
+                 selectInput("map_species", "Species", choices = NULL, width = "50%"),
+                 plotOutput("map_plot", height = "560px")),
         tabPanel("How to prepare your data",
                  guide_ui())
       )
@@ -349,7 +362,14 @@ server <- function(input, output, session) {
                              grid_km = s$grid_km, bin_yr = s$bin_yr,
                              herb_window = s$herb_window, mod_window = s$mod_window,
                              crs = crs)
-        list(table = tab, crs = crs, clip_msg = p$clip_msg, area_msg = area$message,
+
+        setProgress(0.8, detail = "preparing the plots")
+        pd <- build_plot_data(d$herb, d$mod, s$grid_km, s$herb_window,
+                              s$mod_window, crs)
+
+        list(table = tab, plot_data = pd, herb_window = s$herb_window,
+             poly = if (!is.null(poly()) && isTRUE(input$use_poly)) poly(),
+             crs = crs, clip_msg = p$clip_msg, area_msg = area$message,
              crs_label = describe_crs(input$proj, crs), sources = p$sources,
              names_msg = if (!is.null(map)) names_summary(map), name_map = map)
       }, error = notify)
@@ -427,6 +447,43 @@ server <- function(input, output, session) {
       gbif_sources_ui(results()$sources)
     )
   })
+
+  ## -- plots
+  output$plots_hint <- renderUI({
+    if (is.null(results()))
+      p(em("Calculate the HDI first; the plots appear here afterwards."))
+  })
+
+  ## fill the species choices after each calculation (best HDI first)
+  observeEvent(results(), {
+    tab <- results()$table[order(HDI_rank, na.last = TRUE)]
+    sp  <- tab$species
+    top <- head(tab[!is.na(HDI), species], 10)
+    updateSelectizeInput(session, "ridge_species", choices = sp, selected = top,
+                         server = TRUE)
+    updateSelectInput(session, "map_species", choices = sp, selected = sp[1])
+  })
+
+  ## the ridge plot grows with the number of species
+  output$ridge_ui <- renderUI({
+    n <- max(length(input$ridge_species), 1)
+    plotOutput("ridge_plot", height = paste0(140 + 55 * n, "px"))
+  })
+
+  output$ridge_plot <- renderPlot({
+    req(results(), length(input$ridge_species) > 0)
+    tryCatch(plot_ridges(results()$plot_data, input$ridge_species,
+                         results()$herb_window),
+             error = function(e) validate(need(FALSE, conditionMessage(e))))
+  }, res = 96)
+
+  output$map_plot <- renderPlot({
+    req(results(), input$map_species)
+    info <- results()$table[species == input$map_species]
+    tryCatch(plot_cells_map(results()$plot_data, input$map_species,
+                            poly = results()$poly, info = info),
+             error = function(e) validate(need(FALSE, conditionMessage(e))))
+  }, res = 96)
 
   output$results <- renderDT({
     req(results())
