@@ -1,0 +1,105 @@
+/* =============================================================================
+   Look of the HDI app ("Field station" style)
+   Colours: dark forest-green sidebar, pure white main area, green accents.
+   Fonts (Manrope, IBM Plex Mono) are set in APP_THEME in app.R.
+   ============================================================================= */
+
+:root {
+  --side-bg:    #1E3A2F;   /* sidebar */
+  --side-text:  #E9F1EC;
+  --side-muted: #A8BEB1;
+  --side-line:  rgba(255, 255, 255, 0.12);
+  --accent:     #2F8F5B;   /* buttons, active tab */
+  --accent-2:   #3FAE6F;   /* the Calculate button */
+  --accent-lt:  #9ED4B4;   /* links in the sidebar */
+  --text:       #1B2A23;
+  --muted:      #66756D;
+  --line:       #E3E8E5;
+}
+
+/* ---- sidebar ---------------------------------------------------------------- */
+.app-sidebar, .app-sidebar label, .app-sidebar .control-label { color: var(--side-text); }
+.app-sidebar .help-block, .app-sidebar .form-text, .app-sidebar span.help-block {
+  color: var(--side-muted) !important; font-size: 0.82rem;
+}
+.app-sidebar a { color: var(--accent-lt); }
+.app-sidebar .form-control, .app-sidebar .selectize-input, .app-sidebar select {
+  background: #FFFFFF; color: var(--text); border: none; border-radius: 6px;
+}
+.app-sidebar .form-check-input:checked { background-color: var(--accent-2); border-color: var(--accent-2); }
+.app-sidebar .btn-file { background: rgba(255,255,255,0.10); color: var(--side-text); border: none; }
+
+/* sections that open and close, in the sidebar's colours */
+.app-sidebar .accordion {
+  --bs-accordion-bg: transparent;
+  --bs-accordion-color: var(--side-text);
+  --bs-accordion-border-color: var(--side-line);
+  --bs-accordion-btn-color: #FFFFFF;
+  --bs-accordion-active-color: #FFFFFF;
+  --bs-accordion-active-bg: transparent;
+  --bs-accordion-btn-focus-box-shadow: none;
+  --bs-accordion-btn-icon: url("data:image/svg+xml,%3csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='%23E9F1EC'%3e%3cpath fill-rule='evenodd' d='M1.646 4.646a.5.5 0 0 1 .708 0L8 10.293l5.646-5.647a.5.5 0 0 1 .708.708l-6 6a.5.5 0 0 1-.708 0l-6-6a.5.5 0 0 1 0-.708z'/%3e%3c/svg%3e");
+  --bs-accordion-btn-active-icon: var(--bs-accordion-btn-icon);
+}
+.app-sidebar .accordion-button { font-weight: 600; font-size: 1.05rem; }
+.app-sidebar .accordion-item { border-left: none; border-right: none; }
+
+.btn-run {
+  width: 100%; margin-top: 0.75rem; padding: 0.6rem; font-weight: 600;
+  background: var(--accent-2); border: none;
+}
+.btn-run:hover { background: var(--accent); }
+.btn-run:disabled { background: #5E7A6B; }
+
+/* ---- main area -------------------------------------------------------------- */
+.bslib-page-sidebar > .main, .main { background: #FFFFFF; }
+.app-header h1 { font-size: 1.9rem; font-weight: 600; margin: 0.2rem 0 0.1rem 0; }
+.app-subtitle { color: var(--muted); margin-bottom: 1rem; }
+
+.nav-underline .nav-link { color: var(--muted); }
+.nav-underline .nav-link.active { color: var(--text); border-bottom-color: var(--accent); }
+.tab-content { padding-top: 1rem; }
+
+/* the three numbers above the results table */
+.stat-row { display: flex; gap: 2rem; margin: 0.5rem 0 1.2rem 0; flex-wrap: wrap; }
+.stat { border-left: 3px solid var(--accent); padding: 0.1rem 0 0.1rem 0.8rem; min-width: 9rem; }
+.stat-label { color: var(--muted); font-size: 0.82rem; }
+.stat-value { font-family: "IBM Plex Mono", monospace; font-size: 1.8rem; line-height: 1.2; }
+
+/* tables */
+table.dataTable { font-size: 0.9rem; }
+table.dataTable thead th { font-weight: 600; border-bottom: 1px solid var(--text) !important; }
+table.dataTable td.num { font-family: "IBM Plex Mono", monospace; }
+table.dataTable td.sp  { font-style: italic; }
+.rel-dot { display: inline-block; width: 0.55rem; height: 0.55rem; border-radius: 50%;
+           margin-right: 0.4rem; vertical-align: middle; }
+.rel-ok    { background: var(--accent-2); }
+.rel-other { background: #A3ADA8; }
+
+/* page numbers and search box under/above the tables */
+.dataTables_wrapper .pagination { gap: 0.2rem; }
+.dataTables_wrapper .page-item .page-link {
+  border: none; background: none; color: var(--muted); border-radius: 4px;
+  padding: 0.2rem 0.6rem; font-size: 0.88rem;
+}
+.dataTables_wrapper .page-item.active .page-link { background: var(--accent); color: #FFFFFF; }
+.dataTables_wrapper .page-item.disabled .page-link { color: #C4CCC8; }
+.dataTables_wrapper .dataTables_filter label { display: flex; align-items: center; gap: 0.4rem; }
+.dataTables_wrapper .dataTables_filter input {
+  border: 1px solid var(--line); border-radius: 6px; width: 14rem;
+}
+.dataTables_wrapper .dataTables_info { color: var(--muted); font-size: 0.85rem; }
+
+/* download buttons */
+.dl-row { margin: 0.5rem 0 1rem 0; display: flex; gap: 0.5rem; flex-wrap: wrap; }
+.main .btn-default, .main .shiny-download-link {
+  border: 1px solid var(--accent); color: var(--accent); background: #FFFFFF;
+  font-size: 0.88rem; padding: 0.3rem 0.8rem; margin-bottom: 0.8rem;
+}
+.main .btn-default:hover, .main .shiny-download-link:hover { background: #EEF6F1; }
+
+/* the line at the bottom of the page */
+.app-footer {
+  margin-top: 2.5rem; padding-top: 0.8rem; border-top: 1px solid var(--line);
+  color: var(--muted); font-size: 0.82rem;
+}

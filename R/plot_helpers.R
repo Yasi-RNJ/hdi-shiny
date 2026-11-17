@@ -11,7 +11,7 @@ PLOT_COLOURS <- c(
   "Modern only"    = "#56B4E9",   # sky blue
   "Both"           = "#009E73"    # bluish green
 )
-RIDGE_COLOUR <- "#0072B2"         # blue
+RIDGE_COLOUR <- "#2F7D52"         # forest green, matching the app
 
 ## ---- the data behind the plots ----------------------------------------------------
 ## Uses the same cleaning, time windows and grid as build_metrics(), so the plots
@@ -118,20 +118,80 @@ plot_cells_map <- function(pd, sp, poly = NULL, info = NULL) {
   if (!is.null(poly))
     p <- p + ggplot2::geom_sf(data = poly, fill = NA, colour = "grey30",
                               linewidth = 0.4, linetype = "22")
-  p +
+  xlim <- c(bb[["xmin"]] - pad, bb[["xmax"]] + pad)
+  ylim <- c(bb[["ymin"]] - pad, bb[["ymax"]] + pad)
+
+  p + map_scale_and_north(xlim, ylim, pd$cells) +
     ggplot2::scale_fill_manual(values = PLOT_COLOURS, drop = FALSE, name = NULL,
                                labels = c("Herbarium only" = "Herbarium only",
                                           "Modern only"    = "Modern only",
                                           "Both"           = "Both (overlap)")) +
     ggplot2::coord_sf(crs = pd$crs, default_crs = NULL,
-                      xlim = c(bb["xmin"] - pad, bb["xmax"] + pad),
-                      ylim = c(bb["ymin"] - pad, bb["ymax"] + pad), expand = FALSE) +
+                      xlim = xlim, ylim = ylim, expand = FALSE) +
     ggplot2::labs(x = NULL, y = NULL, title = sp, subtitle = sub) +
     plot_theme() +
     ggplot2::theme(plot.title = ggplot2::element_text(face = "bold.italic"),
                    legend.position = "bottom",
                    panel.grid.major = ggplot2::element_line(colour = "grey90",
                                                             linewidth = 0.2))
+}
+
+## scale bar and north arrow, together in one small block
+## The map uses an equal-area projection in metres, so distances along the
+## bar are true at the centre of the map; north points up.
+## The block goes into the map corner with the fewest grid cells, so it does
+## not hide data. 'cells' are the cell centres of all species (x, y).
+map_scale_and_north <- function(xlim, ylim, cells = NULL) {
+  W <- diff(xlim); H <- diff(ylim)
+
+  ## a round length of about a fifth of the map width
+  nice <- c(1, 2, 5, 10, 20, 25, 50, 100, 200, 250, 500, 1000, 2000)
+  len_km <- max(nice[nice * 1000 <= 0.2 * W], nice[1])
+  len <- len_km * 1000
+
+  ## size of the whole block (bar + arrow + labels + margins)
+  bw <- len + 0.11 * W
+  bh <- 0.13 * H
+  m  <- 0.02                                       # distance from the map edge
+
+  corners <- list(
+    br = c(xlim[2] - m * W - bw, ylim[1] + m * H),
+    bl = c(xlim[1] + m * W,      ylim[1] + m * H),
+    tr = c(xlim[2] - m * W - bw, ylim[2] - m * H - bh),
+    tl = c(xlim[1] + m * W,      ylim[2] - m * H - bh))
+  pick <- "br"
+  if (!is.null(cells) && nrow(cells)) {
+    n <- vapply(corners, function(c0) sum(cells$x >= c0[1] & cells$x <= c0[1] + bw &
+                                          cells$y >= c0[2] & cells$y <= c0[2] + bh),
+                numeric(1))
+    pick <- names(which.min(n))
+  }
+  bx <- corners[[pick]][1]; by <- corners[[pick]][2]
+
+  x0 <- bx + 0.02 * W                 # bar start
+  y0 <- by + 0.045 * H                # bar bottom
+  h  <- 0.012 * H                     # bar thickness
+  ax <- x0 + len + 0.05 * W           # arrow position, right of the bar
+
+  list(
+    ## light box behind, so the block stays readable
+    ggplot2::annotate("rect", xmin = bx, xmax = bx + bw, ymin = by, ymax = by + bh,
+                      fill = "white", alpha = 0.85, colour = NA),
+    ## the bar: two halves, dark and white
+    ggplot2::annotate("rect", xmin = x0, xmax = x0 + len / 2, ymin = y0, ymax = y0 + h,
+                      fill = "grey15", colour = "grey15", linewidth = 0.3),
+    ggplot2::annotate("rect", xmin = x0 + len / 2, xmax = x0 + len, ymin = y0,
+                      ymax = y0 + h, fill = "white", colour = "grey15", linewidth = 0.3),
+    ggplot2::annotate("text", x = c(x0, x0 + len), y = y0 - 0.008 * H,
+                      label = c("0", paste(len_km, "km")),
+                      vjust = 1, size = 2.8, colour = "grey15"),
+    ## north arrow
+    ggplot2::annotate("segment", x = ax, xend = ax, y = y0, yend = y0 + 0.055 * H,
+                      colour = "grey15", linewidth = 0.6,
+                      arrow = grid::arrow(length = grid::unit(0.16, "cm"), type = "closed")),
+    ggplot2::annotate("text", x = ax, y = y0 + 0.062 * H, label = "N",
+                      vjust = 0, size = 3.2, fontface = "bold", colour = "grey15")
+  )
 }
 
 ## country borders for the background, if the 'maps' package is installed

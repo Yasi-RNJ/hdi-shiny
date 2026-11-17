@@ -47,153 +47,201 @@ data_source_ui <- function(which, label, basis_label) {
 }
 
 ## ---- user interface ---------------------------------------------------------
-ui <- fluidPage(
-  titlePanel("Herbarium Density Index (HDI)"),
+## ---- look of the app -----------------------------------------------------------
+## Colours and fonts in one place, so they are easy to change later.
+## The rest of the styling (sidebar, tables, footer) is in www/styles.css.
+APP_THEME <- bslib::bs_theme(
+  version      = 5,
+  bg           = "#FFFFFF",
+  fg           = "#1B2A23",
+  primary      = "#2F8F5B",
+  ## Google fonts, with ordinary system fonts as a fallback when offline
+  base_font    = bslib::font_collection(bslib::font_google("Manrope", local = FALSE),
+                                        "system-ui", "-apple-system", "Helvetica",
+                                        "Arial", "sans-serif"),
+  heading_font = bslib::font_collection(bslib::font_google("Manrope", local = FALSE),
+                                        "system-ui", "-apple-system", "Helvetica",
+                                        "Arial", "sans-serif"),
+  code_font    = bslib::font_collection(bslib::font_google("IBM Plex Mono", local = FALSE),
+                                        "Menlo", "Consolas", "monospace"),
+  "font-size-base" = "0.95rem"
+)
+SIDEBAR_BG <- "#1E3A2F"     # dark forest green
 
-  sidebarLayout(
-    sidebarPanel(
-      ## -- 1. data
-      h4("1. Data"),
-      data_source_ui("herb", "Herbarium records",
-                     "Keep only preserved specimens (herbarium sheets)"),
-      data_source_ui("mod", "Modern records",
-                     "Keep only observations"),
+## the line at the bottom of the page: update it once the paper is published
+FOOTER_TEXT <- paste(
+  "Herbarium Density Index (HDI), developed by Ranjbaran et al.",
+  "The paper describing the method is in review; the full citation will appear",
+  "here once it is published.")
 
-      conditionalPanel(
-        condition = "input.herb_src == 'upload' || input.mod_src == 'upload'",
-        helpText("Files need the columns species, decimalLatitude,",
-                 "decimalLongitude and year. See the tab",
-                 "'How to prepare your data'.")
-      ),
-      conditionalPanel(
-        condition = "input.herb_src == 'gbif_key' || input.mod_src == 'gbif_key'",
-        helpText("Make the download on GBIF.org in the 'Simple' format, then paste",
-                 "its key or link. One download with both specimens and",
-                 "observations can be used for both datasets.")
-      ),
-      conditionalPanel(
-        condition = "input.herb_src == 'gbif_search' || input.mod_src == 'gbif_search'",
-        textAreaInput("gbif_species", "Species to search on GBIF",
-                      placeholder = "e.g.\nGentiana bavarica\nPrimula auricula",
-                      rows = 4),
-        helpText("One name per line, or separated by commas or semicolons."),
-        textInput("gbif_countries", "Countries (two-letter codes)",
-                  placeholder = "e.g. IT, AT, CH"),
-        helpText("Separated by commas, semicolons or spaces.",
-                 "Give at least one country or upload a study-area polygon.",
-                 "A quick search fetches at most 100,000 records per species;",
-                 "for more, use a GBIF download key. Quick searches have no DOI:",
-                 "to publish, use a GBIF download.")
-      ),
+## ---- user interface -----------------------------------------------------------------
+ui <- bslib::page_sidebar(
+  theme = APP_THEME,
+  window_title = "Herbarium Density Index (HDI)",
 
-      ## -- 2. study area
-      h4("2. Study area (optional)"),
-      fileInput("poly_file", "Polygon of the study area", accept = POLY_FORMATS),
-      helpText("Zipped shapefile (.zip with .shp, .shx, .dbf and .prj),",
-               "GeoPackage, GeoJSON or KML. Records outside the polygon are",
-               "removed from both datasets before the HDI is calculated."),
-      uiOutput("poly_info"),
+  sidebar = bslib::sidebar(
+    width = 330, bg = SIDEBAR_BG, open = "always", class = "app-sidebar",
 
-      ## -- 3. settings
-      h4("3. Settings"),
-      selectInput("proj", "Projection", choices = PROJ_CHOICES, selected = "auto"),
-      conditionalPanel(
-        condition = "input.proj == 'custom'",
-        textInput("proj_custom", "EPSG code", placeholder = "e.g. 3035")
-      ),
-      actionLink("proj_help", "Which projection should I choose?"),
-      br(), br(),
+    bslib::accordion(
+      id = "side_sections", open = "Data", multiple = TRUE,
 
-      numericInput("grid_km", "Grid cell size (km)", value = HDI_DEFAULTS$grid_km,
-                   min = 1, step = 1),
-      numericInput("bin_yr", "Time bin width (years)", value = HDI_DEFAULTS$bin_yr,
-                   min = 1, step = 1),
-
-      tags$label("Herbarium period"),
-      fluidRow(
-        column(6, numericInput("herb_start", "from", HDI_DEFAULTS$herb_window[1], step = 1)),
-        column(6, numericInput("herb_end",   "to",   HDI_DEFAULTS$herb_window[2], step = 1))
-      ),
-      tags$label("Modern period"),
-      fluidRow(
-        column(6, numericInput("mod_start", "from", HDI_DEFAULTS$mod_window[1], step = 1)),
-        column(6, numericInput("mod_end",   "to",   HDI_DEFAULTS$mod_window[2], step = 1))
-      ),
-      helpText("Defaults are the settings used in Ranjbaran et al."),
-
-      radioButtons("names_mode", "Species names",
-                   choices = c("Check them against GBIF's taxonomy (recommended)" = "gbif",
-                               "Use my names as they are" = "asis"),
-                   selected = "gbif"),
-      conditionalPanel(
-        condition = "input.names_mode == 'gbif'",
-        checkboxInput("merge_syn", "Merge synonyms under the accepted name", TRUE),
-        checkboxInput("merge_infra", "Merge subspecies and varieties into the species", TRUE),
-        helpText("Before calculating, a table shows how each name was matched,",
-                 "so you can check and change it.")
+      ## -- data
+      bslib::accordion_panel(
+        "Data",
+        data_source_ui("herb", "Herbarium records",
+                       "Keep only preserved specimens (herbarium sheets)"),
+        data_source_ui("mod", "Modern records",
+                       "Keep only observations"),
+        conditionalPanel(
+          condition = "input.herb_src == 'upload' || input.mod_src == 'upload'",
+          helpText("Files need the columns species, decimalLatitude,",
+                   "decimalLongitude and year. See the tab",
+                   "'How to prepare your data'.")
+        ),
+        conditionalPanel(
+          condition = "input.herb_src == 'gbif_key' || input.mod_src == 'gbif_key'",
+          helpText("Make the download on GBIF.org in the 'Simple' format, then paste",
+                   "its key or link. One download with both specimens and",
+                   "observations can be used for both datasets.")
+        ),
+        conditionalPanel(
+          condition = "input.herb_src == 'gbif_search' || input.mod_src == 'gbif_search'",
+          textAreaInput("gbif_species", "Species to search on GBIF",
+                        placeholder = "e.g.\nGentiana bavarica\nPrimula auricula",
+                        rows = 4),
+          helpText("One name per line, or separated by commas or semicolons."),
+          textInput("gbif_countries", "Countries (two-letter codes)",
+                    placeholder = "e.g. IT, AT, CH"),
+          helpText("Separated by commas, semicolons or spaces.",
+                   "Give at least one country or upload a study-area polygon.",
+                   "A quick search fetches at most 100,000 records per species;",
+                   "for more, use a GBIF download key. Quick searches have no DOI:",
+                   "to publish, use a GBIF download.")
+        )
       ),
 
-      ## friendly messages about the settings appear here
-      uiOutput("settings_msg"),
+      ## -- study area
+      bslib::accordion_panel(
+        "Study area",
+        fileInput("poly_file", "Polygon of the study area (optional)",
+                  accept = POLY_FORMATS),
+        helpText("Zipped shapefile (.zip with .shp, .shx, .dbf and .prj),",
+                 "GeoPackage, GeoJSON or KML. Records outside the polygon are",
+                 "removed from both datasets before the HDI is calculated."),
+        uiOutput("poly_info")
+      ),
 
-      ## -- 4. calculate
-      h4("4. Calculate"),
-      actionButton("run", "Calculate HDI", class = "btn-primary")
+      ## -- settings
+      bslib::accordion_panel(
+        "Settings",
+        selectInput("proj", "Projection", choices = PROJ_CHOICES, selected = "auto"),
+        conditionalPanel(
+          condition = "input.proj == 'custom'",
+          textInput("proj_custom", "EPSG code", placeholder = "e.g. 3035")
+        ),
+        actionLink("proj_help", "Which projection should I choose?"),
+        br(), br(),
+
+        numericInput("grid_km", "Grid cell size (km)", value = HDI_DEFAULTS$grid_km,
+                     min = 1, step = 1),
+        numericInput("bin_yr", "Time bin width (years)", value = HDI_DEFAULTS$bin_yr,
+                     min = 1, step = 1),
+
+        tags$label("Herbarium period", class = "control-label"),
+        fluidRow(
+          column(6, numericInput("herb_start", "from", HDI_DEFAULTS$herb_window[1], step = 1)),
+          column(6, numericInput("herb_end",   "to",   HDI_DEFAULTS$herb_window[2], step = 1))
+        ),
+        tags$label("Modern period", class = "control-label"),
+        fluidRow(
+          column(6, numericInput("mod_start", "from", HDI_DEFAULTS$mod_window[1], step = 1)),
+          column(6, numericInput("mod_end",   "to",   HDI_DEFAULTS$mod_window[2], step = 1))
+        ),
+        helpText("Defaults are the settings used in Ranjbaran et al."),
+
+        radioButtons("names_mode", "Species names",
+                     choices = c("Check them against GBIF's taxonomy (recommended)" = "gbif",
+                                 "Use my names as they are" = "asis"),
+                     selected = "gbif"),
+        conditionalPanel(
+          condition = "input.names_mode == 'gbif'",
+          checkboxInput("merge_syn", "Merge synonyms under the accepted name", TRUE),
+          checkboxInput("merge_infra", "Merge subspecies and varieties into the species", TRUE),
+          helpText("Before calculating, a table shows how each name was matched,",
+                   "so you can check and change it.")
+        )
+      )
     ),
 
-    mainPanel(
-      tabsetPanel(
-        tabPanel("Results",
-                 br(),
-                 uiOutput("status"),
-                 uiOutput("dl_results_ui"),
-                 br(),
-                 DTOutput("results")),
-        tabPanel("Plots",
-                 br(),
-                 uiOutput("plots_hint"),
-                 h4("Herbarium specimens through time"),
-                 selectizeInput("ridge_species", "Species (in the order shown)",
-                                choices = NULL, multiple = TRUE, width = "100%",
-                                options = list(plugins = list("remove_button"))),
-                 helpText("Click in the empty space of the box to add a species",
-                          "(type to search); × removes it. New species are added",
-                          "at the bottom."),
-                 uiOutput("ridge_ui"),
-                 downloadButton("dl_ridge_png", "Download PNG"),
-                 downloadButton("dl_ridge_pdf", "Download PDF"),
-                 hr(),
-                 h4("Where are the herbarium and modern records?"),
-                 selectInput("map_species", "Species", choices = NULL, width = "50%"),
-                 plotOutput("map_plot", height = "560px"),
-                 downloadButton("dl_map_png", "Download PNG"),
-                 downloadButton("dl_map_pdf", "Download PDF"),
-                 br(), br()),
-        tabPanel("Institutions",
-                 br(),
-                 p("Which herbaria hold the most specimens of these species? Counts",
-                   "use the herbarium records of the HDI calculation (inside the",
-                   "study area, after the name check), by their institution code."),
-                 selectizeInput("inst_species", "Species", choices = NULL,
-                                multiple = TRUE, width = "100%",
-                                options = list(plugins = list("remove_button"))),
-                 fluidRow(
-                   column(5, radioButtons("inst_mode", NULL,
-                                          c("For each species" = "each",
-                                            "All selected species together" = "together"))),
-                   column(3, numericInput("inst_top", "Show the top", 10, min = 1, step = 1)),
-                   column(4, checkboxInput("inst_names",
-                                           "Look up full institution names on GBIF", TRUE))
-                 ),
-                 DTOutput("inst_table"),
-                 br(),
-                 downloadButton("dl_inst", "Download this table (CSV)"),
-                 br(), br()),
-        tabPanel("How to prepare your data",
-                 guide_ui())
-      )
-    )
-  )
+    ## friendly messages about the settings appear here
+    uiOutput("settings_msg"),
+    actionButton("run", "Calculate HDI", class = "btn-primary btn-run"),
+
+    ## small piece of JavaScript to switch the Calculate button on and off
+    tags$script(HTML(
+      "Shiny.addCustomMessageHandler('disable_run', function(off) {
+         document.getElementById('run').disabled = off;
+       });"))
+  ),
+
+  ## -- main area
+  tags$head(tags$link(rel = "stylesheet", href = "styles.css")),
+  div(class = "app-header",
+      h1("Herbarium Density Index (HDI)"),
+      p(class = "app-subtitle",
+        "How well do herbarium collections document a species through space and time?")),
+
+  bslib::navset_underline(
+    id = "main_tabs",
+    bslib::nav_panel("Results",
+      uiOutput("summary_boxes"),
+      uiOutput("status"),
+      uiOutput("dl_results_ui"),
+      DTOutput("results")),
+
+    bslib::nav_panel("Plots",
+      uiOutput("plots_hint"),
+      h4("Herbarium specimens through time"),
+      selectizeInput("ridge_species", "Species (in the order shown)",
+                     choices = NULL, multiple = TRUE, width = "100%",
+                     options = list(plugins = list("remove_button"))),
+      helpText("Click in the empty space of the box to add a species",
+               "(type to search); × removes it. New species are added",
+               "at the bottom."),
+      uiOutput("ridge_ui"),
+      div(class = "dl-row",
+          downloadButton("dl_ridge_png", "Download PNG"),
+          downloadButton("dl_ridge_pdf", "Download PDF")),
+      hr(),
+      h4("Where are the herbarium and modern records?"),
+      selectInput("map_species", "Species", choices = NULL, width = "50%"),
+      plotOutput("map_plot", height = "560px"),
+      div(class = "dl-row",
+          downloadButton("dl_map_png", "Download PNG"),
+          downloadButton("dl_map_pdf", "Download PDF"))),
+
+    bslib::nav_panel("Institutions",
+      p("Which herbaria hold the most specimens of these species? Counts",
+        "use the herbarium records of the HDI calculation (inside the",
+        "study area, after the name check), by their institution code."),
+      selectizeInput("inst_species", "Species", choices = NULL,
+                     multiple = TRUE, width = "100%",
+                     options = list(plugins = list("remove_button"))),
+      fluidRow(
+        column(5, radioButtons("inst_mode", NULL,
+                               c("For each species" = "each",
+                                 "All selected species together" = "together"))),
+        column(3, numericInput("inst_top", "Show the top", 10, min = 1, step = 1)),
+        column(4, checkboxInput("inst_names",
+                                "Look up full institution names on GBIF", TRUE))
+      ),
+      DTOutput("inst_table"),
+      div(class = "dl-row", downloadButton("dl_inst", "Download this table (CSV)"))),
+
+    bslib::nav_panel("How to prepare your data", guide_ui())
+  ),
+
+  div(class = "app-footer", FOOTER_TEXT)
 )
 
 ## ---- server -----------------------------------------------------------------
@@ -467,8 +515,7 @@ server <- function(input, output, session) {
   output$status <- renderUI({
     req(results())
     tagList(
-      p(sprintf("%d species scored. Projection: %s.",
-                sum(!is.na(results()$table$HDI)), results()$crs_label)),
+      p(sprintf("Projection: %s.", results()$crs_label)),
       if (!is.null(results()$clip_msg)) p(results()$clip_msg),
       if (!is.null(results()$names_msg)) p(results()$names_msg),
       if (!is.null(results()$area_msg))
@@ -574,14 +621,35 @@ server <- function(input, output, session) {
     content  = function(file) fwrite(results()$table[order(HDI_rank, na.last = TRUE)], file)
   )
 
+  ## three summary numbers above the table
+  output$summary_boxes <- renderUI({
+    req(results())
+    t <- results()$table
+    stat <- function(label, value) div(class = "stat", div(class = "stat-label", label),
+                                       div(class = "stat-value", value))
+    div(class = "stat-row",
+        stat("species scored", sum(!is.na(t$HDI))),
+        stat("median HDI", if (any(!is.na(t$HDI))) round(median(t$HDI, na.rm = TRUE), 1) else "-"),
+        stat("reliable scores", sum(t$reliability == "ok", na.rm = TRUE)))
+  })
+
   output$results <- renderDT({
     req(results())
-    tab <- results()$table[order(HDI_rank),
+    tab <- results()$table[order(HDI_rank, na.last = TRUE),
                            .(species, HDI = round(HDI, 1), rank = HDI_rank,
                              sheets = n_sheets, cells = n_cells,
                              bins = n_bins_occupied, modern = n_modern,
                              `overlap %` = round(overlap_pct, 1), reliability)]
-    datatable(tab, rownames = FALSE, options = list(pageLength = 25))
+    ## reliability as a small coloured dot plus words (the words carry the meaning)
+    tab[, reliability := sprintf('<span class="rel-dot rel-%s"></span>%s',
+                                 ifelse(reliability == "ok", "ok", "other"),
+                                 gsub("_", " ", reliability))]
+    datatable(tab, rownames = FALSE, escape = FALSE, selection = "none",
+              class = "compact hover",
+              options = list(pageLength = 25, dom = "ftip",
+                             columnDefs = list(
+                               list(className = "sp", targets = 0),
+                               list(className = "num dt-right", targets = 1:7))))
   })
 }
 
@@ -622,10 +690,4 @@ gbif_sources_ui <- function(src) {
           "download on GBIF.org and use its key, or register a derived dataset on GBIF.")))
 }
 
-## small piece of JavaScript to switch the Calculate button on and off
-js <- tags$script(HTML(
-  "Shiny.addCustomMessageHandler('disable_run', function(off) {
-     document.getElementById('run').disabled = off;
-   });"))
-
-shinyApp(tagList(js, ui), server)
+shinyApp(ui, server)
