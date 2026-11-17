@@ -136,6 +136,69 @@ plot_cells_map <- function(pd, sp, poly = NULL, info = NULL) {
                                                             linewidth = 0.2))
 }
 
+## ---- collecting-effort map ----------------------------------------------------------
+## All herbarium specimens of all species together, per grid cell: where have
+## collectors been active? Cells with modern records but no specimens are shown
+## in grey: places where the species occur today but nobody collected them.
+plot_effort_map <- function(pd, poly = NULL) {
+  per_cell <- pd$cells[, .(n_herb = sum(n_herb), n_mod = sum(n_mod),
+                           n_sp = data.table::uniqueN(species[n_herb > 0])),
+                       by = .(cell, x, y)]
+  herb <- per_cell[n_herb > 0]
+  gaps <- per_cell[n_herb == 0 & n_mod > 0]
+  if (nrow(herb) == 0) stop("No herbarium specimens to map.")
+  half <- pd$cell_m / 2
+
+  ## map extent: the study area if there is one, otherwise all records
+  if (!is.null(poly)) {
+    bb <- sf::st_bbox(sf::st_transform(poly, pd$crs))
+  } else {
+    bb <- c(xmin = min(per_cell$x) - half, ymin = min(per_cell$y) - half,
+            xmax = max(per_cell$x) + half, ymax = max(per_cell$y) + half)
+  }
+  pad  <- 0.03 * max(bb["xmax"] - bb["xmin"], bb["ymax"] - bb["ymin"])
+  xlim <- c(bb[["xmin"]] - pad, bb[["xmax"]] + pad)
+  ylim <- c(bb[["ymin"]] - pad, bb[["ymax"]] + pad)
+
+  sub <- sprintf("All species together: %s specimens in %s cells",
+                 format(sum(herb$n_herb), big.mark = ","),
+                 format(nrow(herb), big.mark = ","))
+  cap <- sprintf("Grey: %s cells with modern records but no herbarium specimens",
+                 format(nrow(gaps), big.mark = ","))
+
+  p <- ggplot2::ggplot()
+  borders <- country_borders()
+  if (!is.null(borders))
+    p <- p + ggplot2::geom_sf(data = borders, fill = "grey96", colour = "grey75",
+                              linewidth = 0.25)
+  if (nrow(gaps))
+    p <- p + ggplot2::geom_tile(data = gaps, ggplot2::aes(x = x, y = y),
+                                fill = "grey70", width = pd$cell_m, height = pd$cell_m)
+  p <- p +
+    ggplot2::geom_tile(data = herb, ggplot2::aes(x = x, y = y, fill = n_herb),
+                       width = pd$cell_m, height = pd$cell_m)
+  if (!is.null(poly))
+    p <- p + ggplot2::geom_sf(data = poly, fill = NA, colour = "grey30",
+                              linewidth = 0.4, linetype = "22")
+  p + map_scale_and_north(xlim, ylim, per_cell) +
+    ## viridis: ordered from dark to light, readable with colour blindness
+    ggplot2::scale_fill_viridis_c(name = "Specimens\nper cell", trans = "log10",
+                                  option = "viridis", direction = -1,
+                                  labels = function(b) format(b, big.mark = ",",
+                                                              scientific = FALSE)) +
+    ggplot2::coord_sf(crs = pd$crs, default_crs = NULL,
+                      xlim = xlim, ylim = ylim, expand = FALSE) +
+    ggplot2::labs(x = NULL, y = NULL,
+                  title = "Where have herbarium specimens been collected?",
+                  subtitle = sub, caption = cap) +
+    plot_theme() +
+    ggplot2::theme(legend.position = "right",
+                   plot.caption = ggplot2::element_text(colour = "grey35", hjust = 0),
+                   plot.caption.position = "plot",
+                   panel.grid.major = ggplot2::element_line(colour = "grey90",
+                                                            linewidth = 0.2))
+}
+
 ## scale bar and north arrow, together in one small block
 ## The map uses an equal-area projection in metres, so distances along the
 ## bar are true at the centre of the map; north points up.

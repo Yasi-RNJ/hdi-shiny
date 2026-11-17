@@ -18,6 +18,8 @@ source("R/gbif_helpers.R")
 source("R/names_helpers.R")
 source("R/plot_helpers.R")
 source("R/institution_helpers.R")
+source("R/upload_helpers.R")
+source("R/about_ui.R")
 
 ## allow uploads up to 500 MB (Shiny's default is 5 MB)
 options(shiny.maxRequestSize = 500 * 1024^2)
@@ -35,7 +37,7 @@ data_source_ui <- function(which, label, basis_label) {
                  selected = "sample"),
     conditionalPanel(
       condition = sprintf("input.%s_src == 'upload'", which),
-      fileInput(paste0(which, "_file"), NULL, accept = c(".csv", ".txt"))
+      fileInput(paste0(which, "_file"), NULL, accept = UPLOAD_FORMATS)
     ),
     conditionalPanel(
       condition = sprintf("input.%s_src == 'gbif_key'", which),
@@ -218,7 +220,16 @@ ui <- bslib::page_sidebar(
       plotOutput("map_plot", height = "560px"),
       div(class = "dl-row",
           downloadButton("dl_map_png", "Download PNG"),
-          downloadButton("dl_map_pdf", "Download PDF"))),
+          downloadButton("dl_map_pdf", "Download PDF")),
+      hr(),
+      h4("Collecting effort: all species together"),
+      helpText("Specimens of all species in the analysis, per grid cell. Grey cells",
+               "have modern records but no herbarium specimens: possible gaps in",
+               "collecting."),
+      plotOutput("effort_plot", height = "560px"),
+      div(class = "dl-row",
+          downloadButton("dl_effort_png", "Download PNG"),
+          downloadButton("dl_effort_pdf", "Download PDF"))),
 
     bslib::nav_panel("Institutions",
       p("Which herbaria hold the most specimens of these species? Counts",
@@ -238,6 +249,7 @@ ui <- bslib::page_sidebar(
       DTOutput("inst_table"),
       div(class = "dl-row", downloadButton("dl_inst", "Download this table (CSV)"))),
 
+    bslib::nav_panel("About the HDI", about_ui()),
     bslib::nav_panel("How to prepare your data", guide_ui())
   ),
 
@@ -358,7 +370,8 @@ server <- function(input, output, session) {
     if (src == "upload") {
       f <- input[[paste0(which, "_file")]]
       if (is.null(f)) stop("Please upload the ", label, " file.")
-      return(list(data = fread(f$datapath)))
+      r <- read_upload(f$datapath, f$name)
+      return(list(data = r$data, fix_note = r$note))
     }
 
     if (src == "gbif_key") {
@@ -426,7 +439,8 @@ server <- function(input, output, session) {
         stop("No records are left inside the polygon. ",
              "Check that the polygon covers the same area as your data.")
     }
-    list(d = d, sources = sources, clip_msg = clip_msg, s = s)
+    list(d = d, sources = sources, clip_msg = clip_msg, s = s,
+         fix_notes = c(hd$fix_note, md$fix_note))
   }
 
   ## -- step 3: calculate the HDI (step 2, the names, is in between)
@@ -457,6 +471,7 @@ server <- function(input, output, session) {
         list(table = tab, plot_data = pd, herb_window = s$herb_window, herb = d$herb,
              poly = if (!is.null(poly()) && isTRUE(input$use_poly)) poly(),
              crs = crs, clip_msg = p$clip_msg, area_msg = area$message,
+             fix_notes = p$fix_notes,
              crs_label = describe_crs(input$proj, crs), sources = p$sources,
              names_msg = if (!is.null(map)) names_summary(map), name_map = map)
       }, error = notify)
@@ -526,6 +541,7 @@ server <- function(input, output, session) {
     tagList(
       p(sprintf("Projection: %s.", results()$crs_label)),
       if (!is.null(results()$clip_msg)) p(results()$clip_msg),
+      lapply(results()$fix_notes, p),
       if (!is.null(results()$names_msg)) p(results()$names_msg),
       if (!is.null(results()$area_msg))
         div(class = "alert alert-warning", style = "padding: 10px;",
@@ -598,6 +614,13 @@ server <- function(input, output, session) {
              error = function(e) validate(need(FALSE, conditionMessage(e))))
   })
 
+  effort_obj <- reactive({
+    req(results())
+    tryCatch(plot_effort_map(results()$plot_data, poly = results()$poly),
+             error = function(e) validate(need(FALSE, conditionMessage(e))))
+  })
+
+  output$effort_plot <- renderPlot(effort_obj(), res = 96)
   output$ridge_plot <- renderPlot(ridge_obj(), res = 96)
   output$map_plot   <- renderPlot(map_obj(),   res = 96)
 
@@ -616,6 +639,12 @@ server <- function(input, output, session) {
   output$dl_map_png <- downloadHandler(
     filename = function() map_file("png"),
     content  = function(file) save_plot(file, map_obj(), 8, 7, "png"))
+  output$dl_effort_png <- downloadHandler(
+    filename = "hdi_collecting_effort.png",
+    content  = function(file) save_plot(file, effort_obj(), 8.5, 7, "png"))
+  output$dl_effort_pdf <- downloadHandler(
+    filename = "hdi_collecting_effort.pdf",
+    content  = function(file) save_plot(file, effort_obj(), 8.5, 7, "pdf"))
   output$dl_map_pdf <- downloadHandler(
     filename = function() map_file("pdf"),
     content  = function(file) save_plot(file, map_obj(), 8, 7, "pdf"))
