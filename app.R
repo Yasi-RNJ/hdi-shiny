@@ -1,7 +1,7 @@
 ## =============================================================================
 ## Herbarium Density Index (HDI) app
 ##
-## Upload a herbarium file and a modern file (or use the sample data),
+## Get herbarium and modern records (sample data, your own files or GBIF),
 ## choose the settings, calculate the HDI and see the table.
 ## =============================================================================
 
@@ -14,9 +14,34 @@ source("R/settings_helpers.R")
 source("R/guide_ui.R")
 source("R/polygon_helpers.R")
 source("R/area_check.R")
+source("R/gbif_helpers.R")
 
 ## allow uploads up to 500 MB (Shiny's default is 5 MB)
 options(shiny.maxRequestSize = 500 * 1024^2)
+
+## where each dataset can come from
+DATA_SOURCES <- c("Sample data (10 Alpine species)" = "sample",
+                  "Upload a file"                   = "upload",
+                  "GBIF download key"               = "gbif_key",
+                  "Search GBIF"                     = "gbif_search")
+
+## the input controls for one dataset ("herb" or "mod")
+data_source_ui <- function(which, label, basis_label) {
+  tagList(
+    radioButtons(paste0(which, "_src"), label, choices = DATA_SOURCES,
+                 selected = "sample"),
+    conditionalPanel(
+      condition = sprintf("input.%s_src == 'upload'", which),
+      fileInput(paste0(which, "_file"), NULL, accept = c(".csv", ".txt"))
+    ),
+    conditionalPanel(
+      condition = sprintf("input.%s_src == 'gbif_key'", which),
+      textInput(paste0(which, "_key"), NULL,
+                placeholder = "e.g. 0001863-261110092616502 or the download link"),
+      checkboxInput(paste0(which, "_basis"), basis_label, value = TRUE)
+    )
+  )
+}
 
 ## ---- user interface ---------------------------------------------------------
 ui <- fluidPage(
@@ -26,15 +51,34 @@ ui <- fluidPage(
     sidebarPanel(
       ## -- 1. data
       h4("1. Data"),
-      checkboxInput("use_sample", "Use the sample data (10 Alpine species)",
-                    value = TRUE),
+      data_source_ui("herb", "Herbarium records",
+                     "Keep only preserved specimens (herbarium sheets)"),
+      data_source_ui("mod", "Modern records",
+                     "Keep only observations"),
+
       conditionalPanel(
-        condition = "!input.use_sample",
-        fileInput("herb_file", "Herbarium records (CSV)", accept = ".csv"),
-        fileInput("mod_file",  "Modern records (CSV)",    accept = ".csv"),
-        helpText("Required columns: species, decimalLatitude,",
-                 "decimalLongitude, year. See the tab",
+        condition = "input.herb_src == 'upload' || input.mod_src == 'upload'",
+        helpText("Files need the columns species, decimalLatitude,",
+                 "decimalLongitude and year. See the tab",
                  "'How to prepare your data'.")
+      ),
+      conditionalPanel(
+        condition = "input.herb_src == 'gbif_key' || input.mod_src == 'gbif_key'",
+        helpText("Make the download on GBIF.org in the 'Simple' format, then paste",
+                 "its key or link. One download with both specimens and",
+                 "observations can be used for both datasets.")
+      ),
+      conditionalPanel(
+        condition = "input.herb_src == 'gbif_search' || input.mod_src == 'gbif_search'",
+        textAreaInput("gbif_species", "Species to search on GBIF",
+                      placeholder = "One name per line, e.g.\nGentiana bavarica\nPrimula auricula",
+                      rows = 4),
+        textInput("gbif_countries", "Countries (two-letter codes)",
+                  placeholder = "e.g. IT, AT, CH"),
+        helpText("Give at least one country or upload a study-area polygon.",
+                 "A quick search fetches at most 100,000 records per species;",
+                 "for more, use a GBIF download key. Quick searches have no DOI:",
+                 "to publish, use a GBIF download.")
       ),
 
       ## -- 2. study area
@@ -184,29 +228,76 @@ server <- function(input, output, session) {
     content  = function(file) file.copy("data/sample/sample_modern.csv", file)
   )
 
-  ## -- read the two datasets: sample files or the user's uploads
-  read_data <- function() {
-    if (input$use_sample) {
-      list(herb = fread("data/sample/sample_herbarium.csv"),
-           mod  = fread("data/sample/sample_modern.csv"))
-    } else {
-      validate(
-        need(input$herb_file, "Please upload the herbarium file."),
-        need(input$mod_file,  "Please upload the modern file.")
-      )
-      list(herb = fread(input$herb_file$datapath),
-           mod  = fread(input$mod_file$datapath))
+  ## -- get one dataset ("herb" or "mod") from wherever the user chose
+  ## GBIF downloads are kept for the session, so recalculating is quick
+  gbif_cache <- new.env()
+
+  get_dataset <- function(which, s, progress) {
+    label <- if (which == "herb") "herbarium" else "modern"
+    src   <- input[[paste0(which, "_src")]]
+
+    if (src == "sample") {
+      return(list(data = fread(sprintf("data/sample/sample_%s.csv", label))))
     }
+
+    if (src == "upload") {
+      f <- input[[paste0(which, "_file")]]
+      if (is.null(f)) stop("Please upload the ", label, " file.")
+      return(list(data = fread(f$datapath)))
+    }
+
+    if (src == "gbif_key") {
+      key   <- parse_gbif_key(input[[paste0(which, "_key")]])
+      basis <- if (isTRUE(input[[paste0(which, "_basis")]])) GBIF_BASIS[[which]] else NULL
+      id    <- paste(key, paste(basis, collapse = "+"))
+      if (is.null(gbif_cache[[id]])) {
+        progress(sprintf("downloading GBIF download %s", key))
+        gbif_cache[[id]] <- gbif_from_key(key, keep_basis = basis)
+      }
+      return(gbif_cache[[id]])
+    }
+
+    ## quick search
+    species <- parse_species_list(input$gbif_species)
+    if (length(species) == 0) stop("Please list the species to search on GBIF.")
+    countries <- parse_countries(input$gbif_countries)
+    use_poly  <- !is.null(poly()) && isTRUE(input$use_poly)
+    if (length(countries) == 0 && !use_poly)
+      stop("For a GBIF search, give at least one country or upload a study-area polygon.")
+
+    progress("matching species names on GBIF")
+    m <- gbif_match_names(species)
+    if (length(m$keys) == 0)
+      stop("None of the species names were found on GBIF. Please check the spelling.")
+
+    years <- if (which == "mod") s$mod_window else NULL
+    res <- gbif_search(m$keys, which, countries,
+                       poly = if (use_poly) poly() else NULL,
+                       years = years, progress = progress)
+    if (length(m$unmatched))
+      res$note <- paste0(res$note, ". Not found on GBIF: ",
+                         paste(m$unmatched, collapse = ", "))
+    res
   }
 
   ## -- calculate, only when the button is clicked
   results <- eventReactive(input$run, {
     validate(need(length(settings_problems()) == 0, "Please check the settings."))
-    d <- read_data()
     s <- settings()
 
     withProgress(message = "Calculating HDI...", {
       tryCatch({
+        ## get the two datasets
+        progress <- function(msg) setProgress(detail = msg)
+        hd <- get_dataset("herb", s, progress)
+        md <- get_dataset("mod",  s, progress)
+        d  <- list(herb = hd$data, mod = md$data)
+        sources <- list(
+          notes     = c(if (!is.null(hd$note)) paste("Herbarium:", hd$note),
+                        if (!is.null(md$note)) paste("Modern:", md$note)),
+          citations = unique(c(hd$citation, md$citation)),
+          no_doi    = "gbif_search" %in% c(input$herb_src, input$mod_src))
+
         ## clip both datasets to the study area, if a polygon is in use
         clip_msg <- NULL
         if (!is.null(poly()) && isTRUE(input$use_poly)) {
@@ -236,7 +327,7 @@ server <- function(input, output, session) {
                              herb_window = s$herb_window, mod_window = s$mod_window,
                              crs = crs)
         list(table = res, crs = crs, clip_msg = clip_msg, area_msg = area$message,
-             crs_label = describe_crs(input$proj, crs))
+             crs_label = describe_crs(input$proj, crs), sources = sources)
       },
       error = function(e) {
         showNotification(conditionMessage(e), type = "error", duration = NULL)
@@ -253,7 +344,8 @@ server <- function(input, output, session) {
       if (!is.null(results()$clip_msg)) p(results()$clip_msg),
       if (!is.null(results()$area_msg))
         div(class = "alert alert-warning", style = "padding: 10px;",
-            strong("Check the study area. "), results()$area_msg)
+            strong("Check the study area. "), results()$area_msg),
+      gbif_sources_ui(results()$sources)
     )
   })
 
@@ -266,6 +358,21 @@ server <- function(input, output, session) {
                              `overlap %` = round(overlap_pct, 1), reliability)]
     datatable(tab, rownames = FALSE, options = list(pageLength = 25))
   })
+}
+
+## the "Data from GBIF" box above the results: what was fetched and how to cite it
+gbif_sources_ui <- function(src) {
+  if (length(src$notes) == 0 && length(src$citations) == 0) return(NULL)
+  div(class = "alert alert-info", style = "padding: 10px;",
+      strong("Data from GBIF"),
+      tags$ul(style = "margin: 4px 0;", lapply(src$notes, tags$li)),
+      if (length(src$citations))
+        tagList(p(style = "margin: 6px 0 2px 0;", "Please cite:"),
+                lapply(src$citations, function(x) p(style = "margin: 0;", x))),
+      if (src$no_doi)
+        p(style = "margin: 6px 0 0 0;", em(
+          "Records from a quick search have no DOI. For a publication, make a",
+          "download on GBIF.org and use its key, or register a derived dataset on GBIF.")))
 }
 
 ## small piece of JavaScript to switch the Calculate button on and off
