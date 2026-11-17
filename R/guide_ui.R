@@ -77,6 +77,33 @@ guide_ui <- function() {
     downloadButton("dl_example_herb", "Example herbarium file"),
     downloadButton("dl_example_mod",  "Example modern file"),
     br(), br(),
-    p(em("Sample data from GBIF.org; see data/sample/CITATION.txt for the download DOIs."))
+    p(style = "margin-bottom: 0.3rem;",
+      "The sample data are records of 10 Alpine plant species from two GBIF",
+      "downloads. If you use them, please cite:"),
+    tags$ul(
+      tags$li("Herbarium records: ", sample_citation_ui("herb")),
+      tags$li("Modern records: ", sample_citation_ui("mod"))
+    )
   )
+}
+
+## ---- citations of the sample data --------------------------------------------------
+## GBIF asks users to cite each download with its DOI.
+SAMPLE_CITATIONS <- list(
+  herb = list(date = "11 November 2026", doi = "10.15468/dl.zjvyha"),
+  mod  = list(date = "11 November 2026", doi = "10.15468/dl.7gxfrn")
+)
+
+## the citation as plain text (for the 'Data from GBIF' box)
+sample_citation <- function(which) {
+  x <- SAMPLE_CITATIONS[[which]]
+  sprintf("GBIF.org (%s) GBIF Occurrence Download https://doi.org/%s", x$date, x$doi)
+}
+
+## the citation with a clickable DOI (for the guide)
+sample_citation_ui <- function(which) {
+  x <- SAMPLE_CITATIONS[[which]]
+  url <- paste0("https://doi.org/", x$doi)
+  tagList(sprintf("GBIF.org (%s) GBIF Occurrence Download ", x$date),
+          tags$a(href = url, target = "_blank", url))
 }

@@ -350,7 +350,9 @@ server <- function(input, output, session) {
     src   <- input[[paste0(which, "_src")]]
 
     if (src == "sample") {
-      return(list(data = fread(sprintf("data/sample/sample_%s.csv", label))))
+      return(list(data = fread(sprintf("data/sample/sample_%s.csv", label)),
+                  note = "sample data (10 Alpine species)",
+                  citation = sample_citation(which)))
     }
 
     if (src == "upload") {
