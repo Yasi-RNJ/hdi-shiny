@@ -13,6 +13,7 @@ source("R/hdi_functions.R")
 source("R/settings_helpers.R")
 source("R/guide_ui.R")
 source("R/polygon_helpers.R")
+source("R/area_check.R")
 
 ## allow uploads up to 500 MB (Shiny's default is 5 MB)
 options(shiny.maxRequestSize = 500 * 1024^2)
@@ -221,6 +222,10 @@ server <- function(input, output, session) {
             stop("No records are left inside the polygon. ",
                  "Check that the polygon covers the same area as your data.")
         }
+        ## do the two datasets cover the same area?
+        incProgress(0.1, detail = "comparing the areas of the two datasets")
+        area <- check_same_area(d$herb, d$mod)
+
         incProgress(0.3, detail = "calculating")
 
         crs <- make_crs(input$proj, input$proj_custom,
@@ -230,7 +235,8 @@ server <- function(input, output, session) {
                              grid_km = s$grid_km, bin_yr = s$bin_yr,
                              herb_window = s$herb_window, mod_window = s$mod_window,
                              crs = crs)
-        list(table = res, crs = crs, clip_msg = clip_msg)
+        list(table = res, crs = crs, clip_msg = clip_msg, area_msg = area$message,
+             crs_label = describe_crs(input$proj, crs))
       },
       error = function(e) {
         showNotification(conditionMessage(e), type = "error", duration = NULL)
@@ -242,9 +248,12 @@ server <- function(input, output, session) {
   output$status <- renderUI({
     req(results())
     tagList(
-      p(sprintf("%d species scored. Projection: %s",
-                sum(!is.na(results()$table$HDI)), results()$crs)),
-      if (!is.null(results()$clip_msg)) p(results()$clip_msg)
+      p(sprintf("%d species scored. Projection: %s.",
+                sum(!is.na(results()$table$HDI)), results()$crs_label)),
+      if (!is.null(results()$clip_msg)) p(results()$clip_msg),
+      if (!is.null(results()$area_msg))
+        div(class = "alert alert-warning", style = "padding: 10px;",
+            strong("Check the study area. "), results()$area_msg)
     )
   })
 
