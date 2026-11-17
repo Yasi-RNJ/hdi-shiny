@@ -17,6 +17,7 @@ source("R/area_check.R")
 source("R/gbif_helpers.R")
 source("R/names_helpers.R")
 source("R/plot_helpers.R")
+source("R/institution_helpers.R")
 
 ## allow uploads up to 500 MB (Shiny's default is 5 MB)
 options(shiny.maxRequestSize = 500 * 1024^2)
@@ -167,6 +168,26 @@ ui <- fluidPage(
                  plotOutput("map_plot", height = "560px"),
                  downloadButton("dl_map_png", "Download PNG"),
                  downloadButton("dl_map_pdf", "Download PDF"),
+                 br(), br()),
+        tabPanel("Institutions",
+                 br(),
+                 p("Which herbaria hold the most specimens of these species? Counts",
+                   "use the herbarium records of the HDI calculation (inside the",
+                   "study area, after the name check), by their institution code."),
+                 selectizeInput("inst_species", "Species", choices = NULL,
+                                multiple = TRUE, width = "100%",
+                                options = list(plugins = list("remove_button"))),
+                 fluidRow(
+                   column(5, radioButtons("inst_mode", NULL,
+                                          c("For each species" = "each",
+                                            "All selected species together" = "together"))),
+                   column(3, numericInput("inst_top", "Show the top", 10, min = 1, step = 1)),
+                   column(4, checkboxInput("inst_names",
+                                           "Look up full institution names on GBIF", TRUE))
+                 ),
+                 DTOutput("inst_table"),
+                 br(),
+                 downloadButton("dl_inst", "Download this table (CSV)"),
                  br(), br()),
         tabPanel("How to prepare your data",
                  guide_ui())
@@ -376,7 +397,7 @@ server <- function(input, output, session) {
         pd <- build_plot_data(d$herb, d$mod, s$grid_km, s$herb_window,
                               s$mod_window, crs)
 
-        list(table = tab, plot_data = pd, herb_window = s$herb_window,
+        list(table = tab, plot_data = pd, herb_window = s$herb_window, herb = d$herb,
              poly = if (!is.null(poly()) && isTRUE(input$use_poly)) poly(),
              crs = crs, clip_msg = p$clip_msg, area_msg = area$message,
              crs_label = describe_crs(input$proj, crs), sources = p$sources,
@@ -471,7 +492,33 @@ server <- function(input, output, session) {
     updateSelectizeInput(session, "ridge_species", choices = sp, selected = top,
                          server = TRUE)
     updateSelectInput(session, "map_species", choices = sp, selected = sp[1])
+    updateSelectizeInput(session, "inst_species", choices = sp,
+                         selected = head(top, 5), server = TRUE)
   })
+
+  ## -- institutions
+  inst_tab <- reactive({
+    req(results(), length(input$inst_species) > 0, input$inst_top >= 1)
+    tab <- tryCatch(
+      institution_table(results()$herb, input$inst_species,
+                        together = input$inst_mode == "together",
+                        top = input$inst_top),
+      error = function(e) validate(need(FALSE, conditionMessage(e))))
+    if (isTRUE(input$inst_names))
+      tab <- withProgress(message = "Looking up institution names on GBIF...",
+                          add_institution_names(tab))
+    tab
+  })
+
+  output$inst_table <- renderDT({
+    datatable(inst_tab(), rownames = FALSE, selection = "none",
+              options = list(pageLength = 25, ordering = FALSE))
+  })
+
+  output$dl_inst <- downloadHandler(
+    filename = function() sprintf("hdi_institutions_%s.csv", Sys.Date()),
+    content  = function(file) fwrite(inst_tab(), file)
+  )
 
   ## the ridge plot grows with the number of species
   output$ridge_ui <- renderUI({
