@@ -62,8 +62,9 @@ guide_ui <- function() {
     tags$ul(
       tags$li(strong("Latitude and longitude swapped."), " In Europe, latitude is",
               " roughly 35 to 70 and longitude roughly -10 to 40."),
-      tags$li(strong("Comma as decimal separator"), " (46,5 instead of 46.5), common",
-              " when saving from Excel with Italian or Dutch settings. Use a point."),
+      tags$li(strong("Decimal commas in coordinates."), " Excel with Italian or Dutch",
+              " settings writes 46,5 instead of 46.5. The app needs a full stop",
+              " as the decimal mark, so write coordinates as 46.5."),
       tags$li(strong("Placeholder coordinates"), " such as 0, 0 or the centre of a",
               " country. Remove them before uploading."),
       tags$li(strong("Spelling differences"), " in species names, such as extra spaces",
