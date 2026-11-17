@@ -141,6 +141,20 @@ country_borders <- function() {
   suppressWarnings(sf::st_make_valid(w))
 }
 
+## ---- saving a plot ------------------------------------------------------------------------
+##   type  "png" (300 dpi, for slides) or "pdf" (vector, sharp at any size)
+save_plot <- function(file, plot, width, height, type = c("png", "pdf")) {
+  type <- match.arg(type)
+  if (type == "pdf") {
+    ## cairo keeps special characters (e.g. the degree sign) intact, if available
+    dev <- if (capabilities("cairo")) grDevices::cairo_pdf else "pdf"
+    ggplot2::ggsave(file, plot, width = width, height = height, device = dev)
+  } else {
+    ggplot2::ggsave(file, plot, width = width, height = height, dpi = 300,
+                    device = "png", bg = "white")
+  }
+}
+
 ## ---- shared look ------------------------------------------------------------------------
 plot_theme <- function() {
   ggplot2::theme_minimal(base_size = 13) +

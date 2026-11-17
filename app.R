@@ -145,6 +145,7 @@ ui <- fluidPage(
         tabPanel("Results",
                  br(),
                  uiOutput("status"),
+                 uiOutput("dl_results_ui"),
                  br(),
                  DTOutput("results")),
         tabPanel("Plots",
@@ -154,11 +155,19 @@ ui <- fluidPage(
                  selectizeInput("ridge_species", "Species (in the order shown)",
                                 choices = NULL, multiple = TRUE, width = "100%",
                                 options = list(plugins = list("remove_button"))),
+                 helpText("Click in the empty space of the box to add a species",
+                          "(type to search); × removes it. New species are added",
+                          "at the bottom."),
                  uiOutput("ridge_ui"),
+                 downloadButton("dl_ridge_png", "Download PNG"),
+                 downloadButton("dl_ridge_pdf", "Download PDF"),
                  hr(),
                  h4("Where are the herbarium and modern records?"),
                  selectInput("map_species", "Species", choices = NULL, width = "50%"),
-                 plotOutput("map_plot", height = "560px")),
+                 plotOutput("map_plot", height = "560px"),
+                 downloadButton("dl_map_png", "Download PNG"),
+                 downloadButton("dl_map_pdf", "Download PDF"),
+                 br(), br()),
         tabPanel("How to prepare your data",
                  guide_ui())
       )
@@ -470,20 +479,53 @@ server <- function(input, output, session) {
     plotOutput("ridge_plot", height = paste0(140 + 55 * n, "px"))
   })
 
-  output$ridge_plot <- renderPlot({
+  ## each plot is made once and used both on screen and for the downloads
+  ridge_obj <- reactive({
     req(results(), length(input$ridge_species) > 0)
     tryCatch(plot_ridges(results()$plot_data, input$ridge_species,
                          results()$herb_window),
              error = function(e) validate(need(FALSE, conditionMessage(e))))
-  }, res = 96)
+  })
 
-  output$map_plot <- renderPlot({
+  map_obj <- reactive({
     req(results(), input$map_species)
     info <- results()$table[species == input$map_species]
     tryCatch(plot_cells_map(results()$plot_data, input$map_species,
                             poly = results()$poly, info = info),
              error = function(e) validate(need(FALSE, conditionMessage(e))))
-  }, res = 96)
+  })
+
+  output$ridge_plot <- renderPlot(ridge_obj(), res = 96)
+  output$map_plot   <- renderPlot(map_obj(),   res = 96)
+
+  ## -- downloads: PNG for slides (300 dpi), PDF for papers (sharp at any size)
+  ridge_height <- function() 1.6 + 0.5 * length(input$ridge_species)   # inches
+  map_file <- function(ext) {
+    sprintf("hdi_map_%s.%s", gsub("[^A-Za-z0-9]+", "_", input$map_species), ext)
+  }
+
+  output$dl_ridge_png <- downloadHandler(
+    filename = "hdi_specimens_through_time.png",
+    content  = function(file) save_plot(file, ridge_obj(), 8, ridge_height(), "png"))
+  output$dl_ridge_pdf <- downloadHandler(
+    filename = "hdi_specimens_through_time.pdf",
+    content  = function(file) save_plot(file, ridge_obj(), 8, ridge_height(), "pdf"))
+  output$dl_map_png <- downloadHandler(
+    filename = function() map_file("png"),
+    content  = function(file) save_plot(file, map_obj(), 8, 7, "png"))
+  output$dl_map_pdf <- downloadHandler(
+    filename = function() map_file("pdf"),
+    content  = function(file) save_plot(file, map_obj(), 8, 7, "pdf"))
+
+  ## -- download the full results table (all columns, not only those shown)
+  output$dl_results_ui <- renderUI({
+    req(results())
+    downloadButton("dl_results", "Download the full results (CSV)")
+  })
+  output$dl_results <- downloadHandler(
+    filename = function() sprintf("hdi_results_%s.csv", Sys.Date()),
+    content  = function(file) fwrite(results()$table[order(HDI_rank, na.last = TRUE)], file)
+  )
 
   output$results <- renderDT({
     req(results())
