@@ -281,21 +281,28 @@ server <- function(input, output, session) {
   observeEvent(input$proj_help, {
     showModal(modalDialog(
       title = "Which projection should I choose?",
-      p("The HDI counts specimens per grid cell, so every cell must cover the",
-        "same area. An equal-area projection centred close to your study area",
-        "keeps the cells equal and the distortion small."),
+      p("The app lays a grid of square cells over a flat map and counts specimens",
+        "per cell. For the counts to be fair, every cell must cover the same area",
+        "on the ground. The projection (the way the round Earth is drawn flat)",
+        "decides this. The first three options below all keep the cells equal in",
+        "area; they only differ in where the map is centred."),
       tags$ul(
-        tags$li(strong("Automatic:"), " centred on the middle of your records.",
-                " A good choice in most cases."),
-        tags$li(strong("A region:"), " centred on that region. Use it when you want",
-                " the same grid for several analyses in the same region."),
-        tags$li(strong("Europe (EPSG:3035):"), " the official European equal-area",
-                " projection, used in Ranjbaran et al. Choose it to reproduce the paper."),
-        tags$li(strong("Custom EPSG code:"), " any projection you know. It should be",
-                " an equal-area projection, otherwise cells will differ in size.")
+        tags$li(strong("Automatic"), " (recommended): the map is centred on the middle",
+                " of your records. Best for a single analysis."),
+        tags$li(strong("A region"), " (e.g. Southeast Asia): the map is centred on a",
+                " fixed point in that region, so the grid is always the same. Choose",
+                " it when you want to compare several analyses of the same region,",
+                " for example different plant groups. With Automatic, the centre",
+                " moves with each dataset, and so do the cell borders."),
+        tags$li(strong("Europe (EPSG:3035)"), ": the official European equal-area",
+                " projection, used in Ranjbaran et al. Choose it to reproduce the",
+                " results of the paper."),
+        tags$li(strong("Custom EPSG code"), ": for users who know which projection",
+                " they want. Use an equal-area projection; otherwise cells far from",
+                " the centre cover a different area.")
       ),
-      p("Study areas larger than a continent will have some distortion with any",
-        "single projection."),
+      p("For study areas larger than a continent, every flat map distorts shapes",
+        "somewhat, even when the areas stay equal."),
       easyClose = TRUE, footer = modalButton("Close")
     ))
   })
