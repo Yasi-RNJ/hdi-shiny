@@ -15,6 +15,7 @@ source("R/guide_ui.R")
 source("R/polygon_helpers.R")
 source("R/area_check.R")
 source("R/gbif_helpers.R")
+source("R/names_helpers.R")
 
 ## allow uploads up to 500 MB (Shiny's default is 5 MB)
 options(shiny.maxRequestSize = 500 * 1024^2)
@@ -71,11 +72,13 @@ ui <- fluidPage(
       conditionalPanel(
         condition = "input.herb_src == 'gbif_search' || input.mod_src == 'gbif_search'",
         textAreaInput("gbif_species", "Species to search on GBIF",
-                      placeholder = "One name per line, e.g.\nGentiana bavarica\nPrimula auricula",
+                      placeholder = "e.g.\nGentiana bavarica\nPrimula auricula",
                       rows = 4),
+        helpText("One name per line, or separated by commas or semicolons."),
         textInput("gbif_countries", "Countries (two-letter codes)",
                   placeholder = "e.g. IT, AT, CH"),
-        helpText("Give at least one country or upload a study-area polygon.",
+        helpText("Separated by commas, semicolons or spaces.",
+                 "Give at least one country or upload a study-area polygon.",
                  "A quick search fetches at most 100,000 records per species;",
                  "for more, use a GBIF download key. Quick searches have no DOI:",
                  "to publish, use a GBIF download.")
@@ -115,6 +118,18 @@ ui <- fluidPage(
         column(6, numericInput("mod_end",   "to",   HDI_DEFAULTS$mod_window[2], step = 1))
       ),
       helpText("Defaults are the settings used in Ranjbaran et al."),
+
+      radioButtons("names_mode", "Species names",
+                   choices = c("Check them against GBIF's taxonomy (recommended)" = "gbif",
+                               "Use my names as they are" = "asis"),
+                   selected = "gbif"),
+      conditionalPanel(
+        condition = "input.names_mode == 'gbif'",
+        checkboxInput("merge_syn", "Merge synonyms under the accepted name", TRUE),
+        checkboxInput("merge_infra", "Merge subspecies and varieties into the species", TRUE),
+        helpText("Before calculating, a table shows how each name was matched,",
+                 "so you can check and change it.")
+      ),
 
       ## friendly messages about the settings appear here
       uiOutput("settings_msg"),
@@ -280,60 +295,123 @@ server <- function(input, output, session) {
     res
   }
 
-  ## -- calculate, only when the button is clicked
-  results <- eventReactive(input$run, {
-    validate(need(length(settings_problems()) == 0, "Please check the settings."))
-    s <- settings()
+  ## errors are shown as a red message that stays until closed
+  notify <- function(e) {
+    showNotification(conditionMessage(e), type = "error", duration = NULL)
+    NULL
+  }
 
+  ## -- step 1: get the two datasets and clip them to the study area
+  prepare_data <- function(s, progress) {
+    hd <- get_dataset("herb", s, progress)
+    md <- get_dataset("mod",  s, progress)
+    d  <- list(herb = hd$data, mod = md$data)
+    sources <- list(
+      notes     = c(if (!is.null(hd$note)) paste("Herbarium:", hd$note),
+                    if (!is.null(md$note)) paste("Modern:", md$note)),
+      citations = unique(c(hd$citation, md$citation)),
+      no_doi    = "gbif_search" %in% c(input$herb_src, input$mod_src))
+
+    clip_msg <- NULL
+    if (!is.null(poly()) && isTRUE(input$use_poly)) {
+      progress("clipping to the study area")
+      ch <- clip_records(d$herb, poly())
+      cm <- clip_records(d$mod,  poly())
+      d  <- list(herb = ch$data, mod = cm$data)
+      clip_msg <- sprintf(
+        "Study area: %s of %s herbarium records and %s of %s modern records are inside the polygon.",
+        format(ch$n_after, big.mark = ","), format(ch$n_before, big.mark = ","),
+        format(cm$n_after, big.mark = ","), format(cm$n_before, big.mark = ","))
+      if (ch$n_after == 0 || cm$n_after == 0)
+        stop("No records are left inside the polygon. ",
+             "Check that the polygon covers the same area as your data.")
+    }
+    list(d = d, sources = sources, clip_msg = clip_msg, s = s)
+  }
+
+  ## -- step 3: calculate the HDI (step 2, the names, is in between)
+  results <- reactiveVal(NULL)
+
+  run_calc <- function(p, map) {
+    s <- p$s
     withProgress(message = "Calculating HDI...", {
-      tryCatch({
-        ## get the two datasets
-        progress <- function(msg) setProgress(detail = msg)
-        hd <- get_dataset("herb", s, progress)
-        md <- get_dataset("mod",  s, progress)
-        d  <- list(herb = hd$data, mod = md$data)
-        sources <- list(
-          notes     = c(if (!is.null(hd$note)) paste("Herbarium:", hd$note),
-                        if (!is.null(md$note)) paste("Modern:", md$note)),
-          citations = unique(c(hd$citation, md$citation)),
-          no_doi    = "gbif_search" %in% c(input$herb_src, input$mod_src))
+      res <- tryCatch({
+        d <- lapply(p$d, apply_names, map = map)
 
-        ## clip both datasets to the study area, if a polygon is in use
-        clip_msg <- NULL
-        if (!is.null(poly()) && isTRUE(input$use_poly)) {
-          incProgress(0.1, detail = "clipping to the study area")
-          ch <- clip_records(d$herb, poly())
-          cm <- clip_records(d$mod,  poly())
-          d  <- list(herb = ch$data, mod = cm$data)
-          clip_msg <- sprintf(
-            "Study area: %s of %s herbarium records and %s of %s modern records are inside the polygon.",
-            format(ch$n_after, big.mark = ","), format(ch$n_before, big.mark = ","),
-            format(cm$n_after, big.mark = ","), format(cm$n_before, big.mark = ","))
-          if (ch$n_after == 0 || cm$n_after == 0)
-            stop("No records are left inside the polygon. ",
-                 "Check that the polygon covers the same area as your data.")
-        }
-        ## do the two datasets cover the same area?
-        incProgress(0.1, detail = "comparing the areas of the two datasets")
+        setProgress(0.2, detail = "comparing the areas of the two datasets")
         area <- check_same_area(d$herb, d$mod)
 
-        incProgress(0.3, detail = "calculating")
-
+        setProgress(0.4, detail = "calculating")
         crs <- make_crs(input$proj, input$proj_custom,
                         lat = c(d$herb$decimalLatitude,  d$mod$decimalLatitude),
                         lon = c(d$herb$decimalLongitude, d$mod$decimalLongitude))
-        res <- build_metrics(d$herb, d$mod,
+        tab <- build_metrics(d$herb, d$mod,
                              grid_km = s$grid_km, bin_yr = s$bin_yr,
                              herb_window = s$herb_window, mod_window = s$mod_window,
                              crs = crs)
-        list(table = res, crs = crs, clip_msg = clip_msg, area_msg = area$message,
-             crs_label = describe_crs(input$proj, crs), sources = sources)
-      },
-      error = function(e) {
-        showNotification(conditionMessage(e), type = "error", duration = NULL)
-        NULL
-      })
+        list(table = tab, crs = crs, clip_msg = p$clip_msg, area_msg = area$message,
+             crs_label = describe_crs(input$proj, crs), sources = p$sources,
+             names_msg = if (!is.null(map)) names_summary(map), name_map = map)
+      }, error = notify)
     })
+    results(res)
+  }
+
+  ## -- the Calculate button
+  pending  <- reactiveVal(NULL)      # prepared data, waiting for the name check
+  name_map <- reactiveVal(NULL)      # the name table, as the user edits it
+  names_v  <- reactiveVal(0)         # redraw the name table for each new check
+
+  observeEvent(input$run, {
+    if (length(settings_problems()) > 0) return()
+    s <- settings()
+
+    p <- withProgress(message = "Preparing the data...", tryCatch(
+      prepare_data(s, function(msg) setProgress(detail = msg)), error = notify))
+    if (is.null(p)) return()
+
+    if (input$names_mode == "asis") return(run_calc(p, NULL))
+
+    m <- withProgress(message = "Checking the species names on GBIF...", tryCatch(
+      match_species_names(c(p$d$herb$species, p$d$mod$species),
+                          merge_synonyms = input$merge_syn,
+                          merge_infra    = input$merge_infra),
+      error = notify))
+    if (is.null(m)) return()
+
+    pending(p); name_map(m); names_v(names_v() + 1)
+    showModal(names_modal(m))
+  })
+
+  ## -- step 2: the name table
+  output$names_table <- renderDT({
+    names_v()
+    m <- isolate(name_map())
+    req(m)
+    datatable(m, rownames = FALSE, selection = "none",
+              editable = list(target = "cell", disable = list(columns = 0:3)),
+              options = list(pageLength = 10, ordering = FALSE)) |>
+      formatStyle("Result", backgroundColor = styleEqual(names(NAME_COLOURS),
+                                                         unname(NAME_COLOURS))) |>
+      formatStyle("Use this name", fontWeight = "bold")
+  })
+
+  ## the user changed a name in the table
+  observeEvent(input$names_table_cell_edit, {
+    e <- input$names_table_cell_edit
+    m <- data.table::copy(name_map())
+    m$`Use this name`[e$row] <- trimws(e$value)
+    name_map(m)
+  })
+
+  output$dl_names <- downloadHandler(
+    filename = "species_name_matching.csv",
+    content  = function(file) fwrite(name_map(), file)
+  )
+
+  observeEvent(input$names_ok, {
+    removeModal()
+    run_calc(pending(), name_map())
   })
 
   output$status <- renderUI({
@@ -342,6 +420,7 @@ server <- function(input, output, session) {
       p(sprintf("%d species scored. Projection: %s.",
                 sum(!is.na(results()$table$HDI)), results()$crs_label)),
       if (!is.null(results()$clip_msg)) p(results()$clip_msg),
+      if (!is.null(results()$names_msg)) p(results()$names_msg),
       if (!is.null(results()$area_msg))
         div(class = "alert alert-warning", style = "padding: 10px;",
             strong("Check the study area. "), results()$area_msg),
@@ -358,6 +437,28 @@ server <- function(input, output, session) {
                              `overlap %` = round(overlap_pct, 1), reliability)]
     datatable(tab, rownames = FALSE, options = list(pageLength = 25))
   })
+}
+
+## the window that shows how the species names were matched
+names_modal <- function(m) {
+  n <- table(factor(m$Result, levels = names(NAME_COLOURS)))
+  modalDialog(
+    title = "Check the species names",
+    size = "l",
+    p(sprintf("Matched exactly: %d. Changed: %d. Not found: %d.",
+              n[["matched"]], n[["changed"]], n[["not found"]])),
+    p(HTML(paste(
+      "Please look at the rows marked <b>changed</b> and <b>not found</b> (shown first).",
+      "To change a name, double-click it in the column <i>Use this name</i>.",
+      "Names that are not found are kept as you gave them.",
+      "Leave a name empty to remove that species from the analysis."))),
+    DTOutput("names_table"),
+    footer = tagList(
+      downloadButton("dl_names", "Download this table"),
+      modalButton("Cancel"),
+      actionButton("names_ok", "Continue with these names", class = "btn-primary")
+    )
+  )
 }
 
 ## the "Data from GBIF" box above the results: what was fetched and how to cite it
